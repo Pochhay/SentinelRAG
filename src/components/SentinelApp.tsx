@@ -216,7 +216,7 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
       <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#070B14]/90 backdrop-blur-md">
         {/* Subtle 2px brand gradient hairline */}
         <div className="h-[2px] w-full bg-gradient-to-r from-cyan-500 via-indigo-500 to-emerald-500" />
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-6">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 lg:flex-nowrap lg:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-500/40 bg-gradient-to-br from-cyan-500/20 to-indigo-500/20 shadow-inner">
               <Shield className="h-5 w-5 text-cyan-300" />
@@ -234,14 +234,16 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 lg:flex-nowrap lg:gap-2">
             <div className="hidden items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0D1526] px-2.5 py-1.5 font-mono text-[11px] text-slate-300 md:flex">
               <span
-                className={`h-2 w-2 rounded-full ${health.selfHosted ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                className={`h-2 w-2 shrink-0 rounded-full ${health.selfHosted ? 'bg-amber-400' : 'bg-emerald-400'}`}
               />
               <span>{health.provider}</span>
               <span className="text-slate-600">/</span>
-              <span className="max-w-[260px] truncate text-slate-400">{health.model}</span>
+              <span className="max-w-[210px] truncate text-slate-400 xl:max-w-[280px]">
+                {health.model}
+              </span>
             </div>
 
             <button
@@ -315,7 +317,7 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
           }`}
         >
           {/* Message Stream */}
-          <div className="flex-1 overflow-y-auto p-4 lg:p-5">
+          <div className="flex-1 scroll-pt-28 overflow-y-auto p-4 lg:p-5">
             {turns.length === 0 ? (
               <div className="flex h-full flex-col justify-center py-6">
                 <div className="mb-5">
@@ -406,7 +408,7 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
                   return (
                     <div
                       key={turn.id}
-                      className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                      className={`scroll-mt-32 flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                     >
                       {isUser ? (
                         <div className="max-w-[92%] whitespace-pre-wrap rounded-2xl rounded-tr-sm border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm leading-relaxed text-slate-100">
