@@ -35,3 +35,18 @@ body {
   background-image: radial-gradient(rgba(56, 189, 248, 0.08) 1px, transparent 1px);
   background-size: 24px 24px;
 }
+
+@keyframes sentinel-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.sentinel-progress-bar {
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.15), rgba(34, 211, 238, 0.9), rgba(99, 102, 241, 0.7), rgba(34, 211, 238, 0.15));
+  background-size: 200% 100%;
+  animation: sentinel-shimmer 2s linear infinite;
+}

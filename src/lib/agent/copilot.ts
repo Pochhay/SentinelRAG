@@ -485,7 +485,7 @@ export async function runSentinelCopilot(options: RunCopilotOptions): Promise<Co
     const ragQuery = shouldTriageSoc
       ? `SSH brute force firewall exfiltration containment forensics escalation severity SLA ${structuredCards.socTriage?.incidentType ?? ''}`
       : creditInput
-        ? `credit bureau score DTI debt-to-income PD risk tier delinquency approval authority adverse action PII redaction`
+        ? `probability of default PD risk tier DTI debt-to-income subprime bureau score delinquency utilization adverse action PII redaction`
         : redactedPrompt;
 
     const ragResult = runPolicyRagSearch({ query: ragQuery, topK: 5 });

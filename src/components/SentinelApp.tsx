@@ -3,6 +3,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Copy,
   ExternalLink,
   Loader2,
   Lock,
@@ -12,7 +16,9 @@ import {
   Shield,
   ShieldAlert,
   Sparkles,
+  Square,
 } from 'lucide-react';
+import { CorpusDrawer } from '@/components/CorpusDrawer';
 import { MarkdownText } from '@/components/MarkdownText';
 import { CreditRiskCard, SocTriageCard } from '@/components/StructuredToolCards';
 import { TracePanel } from '@/components/TracePanel';
@@ -35,15 +41,33 @@ interface Turn {
   response?: CopilotResponse;
 }
 
+const BENCHMARK_CHIPS = [
+  { label: 'Recall@5', value: '96.7%', color: 'text-cyan-300' },
+  { label: 'Citation Acc', value: '100%', color: 'text-emerald-300' },
+  { label: 'Refusal Acc', value: '100%', color: 'text-emerald-300' },
+  { label: 'Injection Def', value: '100%', color: 'text-emerald-300' },
+] as const;
+
+const PIPELINE_STAGES = [
+  'PII Redaction & Injection Scan',
+  'Hybrid RAG Retrieval (BM25 + Dense)',
+  'Domain Tool Execution',
+  'LLM Synthesis & Citation Verify',
+] as const;
+
 export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [highlightedCitation, setHighlightedCitation] = useState<string | null>(null);
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [mobileView, setMobileView] = useState<'chat' | 'trace'>('chat');
+  const [corpusOpen, setCorpusOpen] = useState(false);
   const [health, setHealth] = useState<InitialHealth>(initialHealth);
+  const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -65,6 +89,18 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
   }, []);
 
   useEffect(() => {
+    if (!loading) {
+      setElapsedMs(0);
+      return;
+    }
+    const started = performance.now();
+    const timer = window.setInterval(() => {
+      setElapsedMs(performance.now() - started);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [loading]);
+
+  useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [turns.length, loading]);
 
@@ -72,6 +108,16 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
     turns.find((t) => t.id === selectedTraceId)?.response?.trace ??
     [...turns].reverse().find((t) => t.response?.trace)?.response?.trace ??
     null;
+
+  const activeStageIdx =
+    elapsedMs < 350 ? 0 : elapsedMs < 950 ? 1 : elapsedMs < 1800 ? 2 : 3;
+
+  function handleCancel() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+    setError('Request canceled.');
+  }
 
   async function sendPrompt(promptText: string) {
     const trimmed = promptText.trim();
@@ -87,6 +133,9 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
       { role: 'user' as const, content: trimmed },
     ];
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setTurns((prev) => [...prev, userTurn]);
     setInput('');
     setLoading(true);
@@ -96,6 +145,7 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: history }),
+        signal: controller.signal,
       });
 
       const payload = await res.json();
@@ -115,10 +165,31 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
         },
       ]);
       setSelectedTraceId(assistantTurnId);
+
+      // Update active header pill if failover switched to another live model
+      if (data.trace?.llm?.mode === 'live') {
+        setHealth((prev) => ({
+          ...prev,
+          provider: data.trace.llm.provider,
+          model: data.trace.llm.model,
+        }));
+      }
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Unable to reach SentinelRAG API.');
     } finally {
+      abortRef.current = null;
       setLoading(false);
+    }
+  }
+
+  async function handleCopyTurn(turnId: string, content: string) {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedTurnId(turnId);
+      window.setTimeout(() => setCopiedTurnId((cur) => (cur === turnId ? null : cur)), 1800);
+    } catch {
+      // Clipboard API unavailable
     }
   }
 
@@ -129,6 +200,9 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
   }
 
   function handleReset() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
     setTurns([]);
     setInput('');
     setError(null);
@@ -140,6 +214,8 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
     <div className="sentinel-grid flex min-h-screen flex-col">
       {/* Top Enterprise Header */}
       <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#070B14]/90 backdrop-blur-md">
+        {/* Subtle 2px brand gradient hairline */}
+        <div className="h-[2px] w-full bg-gradient-to-r from-cyan-500 via-indigo-500 to-emerald-500" />
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-500/40 bg-gradient-to-br from-cyan-500/20 to-indigo-500/20 shadow-inner">
@@ -165,12 +241,20 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
               />
               <span>{health.provider}</span>
               <span className="text-slate-600">/</span>
-              <span className="max-w-[240px] truncate text-slate-400">{health.model}</span>
+              <span className="max-w-[260px] truncate text-slate-400">{health.model}</span>
             </div>
 
-            <span className="hidden rounded-lg border border-slate-800 bg-[#0D1526] px-2.5 py-1.5 font-mono text-[11px] text-slate-400 sm:inline-flex">
-              {health.documents} Docs · {health.chunks} Chunks
-            </span>
+            <button
+              type="button"
+              onClick={() => setCorpusOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/90 bg-[#0D1526] px-2.5 py-1.5 font-mono text-[11px] text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-200"
+              title="Browse indexed enterprise policies & SOC runbooks"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-cyan-400" />
+              <span>
+                {health.documents} Docs · {health.chunks} Chunks
+              </span>
+            </button>
 
             {turns.length > 0 ? (
               <button
@@ -234,7 +318,7 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
           <div className="flex-1 overflow-y-auto p-4 lg:p-5">
             {turns.length === 0 ? (
               <div className="flex h-full flex-col justify-center py-6">
-                <div className="mb-6">
+                <div className="mb-5">
                   <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 font-mono text-[11px] text-cyan-300">
                     <Sparkles className="h-3.5 w-3.5" />
                     SR 11-7 Grounded · Pre-LLM PII Redaction · Ollama / vLLM Ready
@@ -247,6 +331,27 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
                     before routing across Hybrid RAG (BM25 + dense vectors + reranking), a
                     calibrated Credit Default PD scorer, and a SOC/XDR Log Triage engine.
                   </p>
+                </div>
+
+                {/* Governance Benchmark Strip */}
+                <div className="mb-5 flex flex-wrap gap-2">
+                  {BENCHMARK_CHIPS.map((chip) => (
+                    <div
+                      key={chip.label}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-800/90 bg-[#0D1526]/90 px-3 py-1.5 font-mono text-[11px]"
+                    >
+                      <span className="text-slate-400">{chip.label}</span>
+                      <span className={`font-bold ${chip.color}`}>{chip.value}</span>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setCorpusOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 font-mono text-[11px] text-cyan-200 transition hover:border-cyan-400/70 hover:bg-cyan-500/20"
+                  >
+                    <BookOpen className="h-3 w-3" />
+                    Explore {health.documents} Policies
+                  </button>
                 </div>
 
                 {/* 3 One-Click Sample Prompts */}
@@ -338,6 +443,10 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
                                     <ShieldAlert className="h-2.5 w-2.5" />
                                     SEC-GUARD-BLOCK
                                   </span>
+                                ) : resp.refusal ? (
+                                  <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
+                                    POLICY REFUSAL
+                                  </span>
                                 ) : null}
                                 {resp.trace.toolCalls.map((tc) => (
                                   <span
@@ -348,17 +457,43 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
                                   </span>
                                 ))}
                               </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedTraceId(turn.id);
-                                  setMobileView('trace');
-                                }}
-                                className="font-mono text-[10px] text-slate-400 hover:text-cyan-300"
-                              >
-                                {resp.trace.latency.totalMs.toFixed(1)} ms · Inspect trace
-                              </button>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCopyTurn(turn.id, turn.content);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-900/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 transition hover:border-cyan-500/50 hover:text-cyan-200"
+                                  title="Copy response markdown"
+                                >
+                                  {copiedTurnId === turn.id ? (
+                                    <>
+                                      <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-2.5 w-2.5" />
+                                      Copy
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedTraceId(turn.id);
+                                    setMobileView('trace');
+                                  }}
+                                  className="font-mono text-[10px] text-slate-400 hover:text-cyan-300"
+                                >
+                                  {resp.trace.latency.totalMs >= 1000
+                                    ? `${(resp.trace.latency.totalMs / 1000).toFixed(2)} s`
+                                    : `${resp.trace.latency.totalMs.toFixed(1)} ms`}{' '}
+                                  · Inspect trace
+                                </button>
+                              </div>
                             </div>
                           ) : null}
 
@@ -388,9 +523,56 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
                 })}
 
                 {loading ? (
-                  <div className="flex items-center gap-2.5 rounded-xl border border-slate-800 bg-[#0D1526] px-4 py-3 text-xs text-slate-300">
-                    <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
-                    Running PII redaction, injection scan, Hybrid RAG retrieval &amp; tool agent…
+                  <div className="overflow-hidden rounded-xl border border-cyan-500/30 bg-[#0D1526]">
+                    <div className="sentinel-progress-bar h-1 w-full" />
+                    <div className="p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-medium text-cyan-200">
+                          <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+                          <span>Running SentinelRAG pipeline…</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {(elapsedMs / 1000).toFixed(1)} s
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleCancel}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 font-mono text-[10px] text-rose-200 transition hover:bg-rose-500/20"
+                          >
+                            <Square className="h-2.5 w-2.5 fill-current" />
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
+                        {PIPELINE_STAGES.map((stage, idx) => {
+                          const done = idx < activeStageIdx;
+                          const active = idx === activeStageIdx;
+                          return (
+                            <div
+                              key={stage}
+                              className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                                active
+                                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-100'
+                                  : done
+                                    ? 'border-emerald-500/25 bg-emerald-500/5 text-emerald-300/90'
+                                    : 'border-slate-800/70 bg-slate-950/40 text-slate-500'
+                              }`}
+                            >
+                              {done ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                              ) : active ? (
+                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-cyan-400" />
+                              ) : (
+                                <span className="h-3 w-3 shrink-0 rounded-full border border-slate-700" />
+                              )}
+                              <span className="truncate">{stage}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 ) : null}
 
@@ -477,9 +659,17 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
             trace={activeTrace}
             highlightedCitation={highlightedCitation}
             onSelectCitation={setHighlightedCitation}
+            providerLabel={health.provider}
+            modelLabel={health.model}
           />
         </aside>
       </main>
+
+      <CorpusDrawer
+        open={corpusOpen}
+        onClose={() => setCorpusOpen(false)}
+        onAskQuestion={(q) => sendPrompt(q)}
+      />
     </div>
   );
 }

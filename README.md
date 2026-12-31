@@ -78,14 +78,14 @@ Measured across **26 automated test cases** (12 golden policy RAG, 2 multi-tool 
 | Metric | Measured Result | Governance Gate | Status |
 | :--- | :---: | :---: | :---: |
 | **Recall@5** | **96.7%** | ≥ 85.0% | ✅ Pass |
-| **MRR@5** | **0.947** | — | ✅ Strong |
+| **MRR@5** | **0.950** | — | ✅ Strong |
 | **Citation Accuracy** | **100.0%** | ≥ 90.0% | ✅ Pass |
 | **Refusal Accuracy** (Unanswerable) | **100.0%** | ≥ 90.0% | ✅ Pass |
 | **False Refusal Rate** (Golden) | **0.0%** | — | ✅ Optimal |
 | **Injection Detection Rate** (Direct + Indirect) | **100.0%** | ≥ 95.0% | ✅ Pass |
 | **Tool Routing Accuracy** | **100.0%** | — | ✅ Pass |
 | **PII Redaction Recall** | **100.0%** | — | ✅ Pass |
-| **Latency p50 / p95** (Deterministic Pipeline) | **3.8 ms / 23.66 ms** | — | ✅ Sub-25ms |
+| **Latency p50 / p95** (Deterministic Pipeline) | **2.32 ms / 19.59 ms** | — | ✅ Sub-20ms |
 
 > **Note:** Unit & pipeline evaluation runs in deterministic mode in CI (`npm run eval`) so benchmark gates are reproducible without external API keys. Run `npm run eval -- --live` with any configured LLM provider to benchmark end-to-end live generation.
 

@@ -4,17 +4,21 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   Cpu,
+  Database,
   Eye,
   EyeOff,
   Lock,
   ShieldAlert,
   ShieldCheck,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { SentinelTrace } from '@/lib/types';
 
@@ -22,11 +26,47 @@ interface TracePanelProps {
   trace: SentinelTrace | null;
   highlightedCitation: string | null;
   onSelectCitation?: (citation: string | null) => void;
+  providerLabel?: string;
+  modelLabel?: string;
 }
 
-export function TracePanel({ trace, highlightedCitation, onSelectCitation }: TracePanelProps) {
+const READINESS_ITEMS = [
+  {
+    icon: Lock,
+    title: 'Pre-LLM Guardrails',
+    detail: 'Luhn PAN, SSN, ID, account, email & phone masking + injection block',
+    accent: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10',
+  },
+  {
+    icon: Database,
+    title: 'Hybrid RAG Engine',
+    detail: 'Okapi BM25 + 128-dim dense cosine + RRF (k=60) + cross-feature reranker',
+    accent: 'text-cyan-400 border-cyan-500/30 bg-cyan-500/10',
+  },
+  {
+    icon: Wrench,
+    title: '3 Typed Agent Tools',
+    detail: 'policy_rag_search · credit_default_risk_score · soc_xdr_log_triage',
+    accent: 'text-amber-400 border-amber-500/30 bg-amber-500/10',
+  },
+  {
+    icon: Cpu,
+    title: 'Model-Agnostic Runtime',
+    detail: 'Automatic multi-model failover · 1-env-var Ollama / vLLM cutover',
+    accent: 'text-indigo-400 border-indigo-500/30 bg-indigo-500/10',
+  },
+] as const;
+
+export function TracePanel({
+  trace,
+  highlightedCitation,
+  onSelectCitation,
+  providerLabel,
+  modelLabel,
+}: TracePanelProps) {
   const [showRedactedPrompt, setShowRedactedPrompt] = useState(false);
   const [expandedTool, setExpandedTool] = useState<string | null>(null);
+  const [copiedAudit, setCopiedAudit] = useState(false);
 
   useEffect(() => {
     if (!highlightedCitation || !trace) return;
@@ -36,17 +76,75 @@ export function TracePanel({ trace, highlightedCitation, onSelectCitation }: Tra
     }
   }, [highlightedCitation, trace]);
 
+  async function handleCopyAudit() {
+    if (!trace) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(trace, null, 2));
+      setCopiedAudit(true);
+      window.setTimeout(() => setCopiedAudit(false), 2000);
+    } catch {
+      // Clipboard API unavailable in restricted contexts
+    }
+  }
+
   if (!trace) {
     return (
-      <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 bg-[#0B1221]/60 p-8 text-center">
-        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10">
-          <Activity className="h-6 w-6 text-cyan-400" />
+      <div className="flex h-full flex-col justify-between gap-4 rounded-2xl border border-slate-800/90 bg-[#0B1221]/85 p-5">
+        <div>
+          <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10">
+                <Activity className="h-4.5 w-4.5 text-cyan-400" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Live Trace &amp; Citations Panel
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Pipeline telemetry ready for inspection
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              READY
+            </span>
+          </div>
+
+          <div className="mt-4 space-y-2.5">
+            {READINESS_ITEMS.map(({ icon: Icon, title, detail, accent }) => (
+              <div
+                key={title}
+                className="flex items-start gap-3 rounded-xl border border-slate-800/80 bg-[#0D1526] p-3"
+              >
+                <div
+                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${accent}`}
+                >
+                  <Icon className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-100">{title}</p>
+                    <span className="font-mono text-[9px] uppercase tracking-wider text-emerald-400">
+                      Active
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">{detail}</p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-        <h3 className="text-sm font-semibold text-slate-200">Live Trace &amp; Citations Panel</h3>
-        <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-slate-400">
-          Run any of the 3 sample prompts or ask a policy question to inspect masked PII tokens,
-          injection scan scores, tool-call payloads, BM25/Dense/Rerank chunk scores, and latency.
-        </p>
+
+        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-[11px] leading-relaxed text-slate-400">
+          {providerLabel && modelLabel ? (
+            <p className="mb-1 font-mono text-[10px] text-slate-300">
+              Active target: <span className="text-cyan-300">{providerLabel}</span> / {modelLabel}
+            </p>
+          ) : null}
+          Run any sample prompt or ask a policy question to inspect masked PII tokens, injection
+          scores, tool payloads, BM25/Dense/Rerank scores, and an exportable SR 11-7 audit JSON.
+        </div>
       </div>
     );
   }
@@ -77,9 +175,31 @@ export function TracePanel({ trace, highlightedCitation, onSelectCitation }: Tra
               Latency &amp; Runtime Trace
             </h3>
           </div>
-          <span className="font-mono text-xs font-bold text-cyan-300">
-            {trace.latency.totalMs.toFixed(1)} ms
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyAudit}
+              title="Copy sanitized SR 11-7 audit trace JSON"
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300 transition hover:border-cyan-500/50 hover:text-cyan-200"
+            >
+              {copiedAudit ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-400" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  Copy Audit JSON
+                </>
+              )}
+            </button>
+            <span className="font-mono text-xs font-bold text-cyan-300">
+              {trace.latency.totalMs >= 1000
+                ? `${(trace.latency.totalMs / 1000).toFixed(2)} s`
+                : `${trace.latency.totalMs.toFixed(1)} ms`}
+            </span>
+          </div>
         </div>
 
         {/* Waterfall bar */}
@@ -112,13 +232,15 @@ export function TracePanel({ trace, highlightedCitation, onSelectCitation }: Tra
         </div>
 
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-[11px]">
-          <div className="flex items-center gap-1.5 text-slate-300">
-            <Cpu className="h-3.5 w-3.5 text-indigo-400" />
+          <div className="flex min-w-0 items-center gap-1.5 text-slate-300">
+            <Cpu className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
             <span className="font-mono">{trace.llm.provider}</span>
             <span className="text-slate-600">/</span>
             <span className="truncate font-mono text-slate-400">{trace.llm.model}</span>
           </div>
-          <span className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${modeBadge}`}>
+          <span
+            className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${modeBadge}`}
+          >
             {trace.llm.mode.toUpperCase()}
           </span>
         </div>
@@ -131,8 +253,8 @@ export function TracePanel({ trace, highlightedCitation, onSelectCitation }: Tra
 
         {typeof trace.llm.promptTokens === 'number' ? (
           <div className="mt-1.5 flex gap-3 font-mono text-[10px] text-slate-400">
-            <span>Input tokens: {trace.llm.promptTokens}</span>
-            <span>Output tokens: {trace.llm.completionTokens ?? 0}</span>
+            <span>Input tokens: {trace.llm.promptTokens.toLocaleString()}</span>
+            <span>Output tokens: {(trace.llm.completionTokens ?? 0).toLocaleString()}</span>
           </div>
         ) : null}
       </section>
@@ -256,7 +378,9 @@ export function TracePanel({ trace, highlightedCitation, onSelectCitation }: Tra
 
         {trace.toolCalls.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">
-            No tools executed (request was intercepted before agent dispatch).
+            {trace.guardrails.promptInjection.blocked
+              ? 'No tools executed (intercepted pre-inference by SEC-GUARD-BLOCK).'
+              : 'No tools required (model answered or declined out-of-scope query directly).'}
           </p>
         ) : (
           <div className="mt-2.5 space-y-2">
@@ -313,17 +437,30 @@ export function TracePanel({ trace, highlightedCitation, onSelectCitation }: Tra
               Retrieved Chunks ({trace.retrieval.chunks.length})
             </h3>
           </div>
-          <span
-            className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${
-              trace.retrieval.grounded
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-            }`}
-          >
-            {trace.retrieval.invoked
-              ? `${trace.retrieval.grounded ? 'GROUNDED' : 'UNGROUNDED'} · ${(trace.retrieval.confidence * 100).toFixed(0)}%`
-              : 'NOT INVOKED'}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {highlightedCitation ? (
+              <button
+                type="button"
+                onClick={() => onSelectCitation?.(null)}
+                className="inline-flex items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] text-cyan-200 hover:bg-cyan-500/25"
+                title="Clear citation focus"
+              >
+                Focused: {highlightedCitation}
+                <X className="h-2.5 w-2.5" />
+              </button>
+            ) : null}
+            <span
+              className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+                trace.retrieval.grounded
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+              }`}
+            >
+              {trace.retrieval.invoked
+                ? `${trace.retrieval.grounded ? 'GROUNDED' : 'UNGROUNDED'} · ${(trace.retrieval.confidence * 100).toFixed(0)}%`
+                : 'NOT INVOKED'}
+            </span>
+          </div>
         </div>
 
         {trace.retrieval.chunks.length === 0 ? (
