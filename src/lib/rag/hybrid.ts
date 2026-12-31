@@ -187,12 +187,14 @@ export function verifyCitations(
   retrievedChunks: RetrievedChunk[],
   allowGovernanceCitations = true
 ): CitationVerification {
-  const citationRegex = /\[([A-Z]{2,5}-[A-Z0-9-]+ §\d+\.\d+)\]/g;
+  // Normalize typographic hyphens/dashes (e.g. U+2011) and optional space after §
+  const normalizedText = answerText.replace(/[\u2010-\u2015\u2212]/g, '-');
+  const citationRegex = /\[([A-Z]{2,5}-[A-Z0-9-]+)\s+§\s*(\d+\.\d+)\]/g;
   const seen = new Set<string>();
   let match: RegExpExecArray | null;
 
-  while ((match = citationRegex.exec(answerText)) !== null) {
-    seen.add(`[${match[1]}]`);
+  while ((match = citationRegex.exec(normalizedText)) !== null) {
+    seen.add(`[${match[1]} §${match[2]}]`);
   }
 
   const cited = Array.from(seen);

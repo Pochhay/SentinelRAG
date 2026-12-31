@@ -50,4 +50,15 @@ describe('Hybrid RAG Pipeline', () => {
     expect(verification.invalidCitations).toContain('[FAKE-POL-99 §9.9]');
     expect(verification.citationAccuracy).toBeCloseTo(0.5, 2);
   });
+
+  it('normalizes Unicode non-breaking hyphens inside citations during verification', () => {
+    const res = hybridSearch('DTI limits for unsecured loans', 3);
+    const verification = verifyCitations(
+      'See policy [CR\u2011POL\u201101 § 2.1] for limits.',
+      res.chunks
+    );
+    expect(verification.validCitations).toContain('[CR-POL-01 §2.1]');
+    expect(verification.invalidCitations).toEqual([]);
+    expect(verification.citationAccuracy).toBe(1);
+  });
 });

@@ -5,8 +5,8 @@ import type { LanguageModel } from 'ai';
 import type { LlmProviderId } from '@/lib/types';
 
 export const OPENROUTER_FREE_MODEL_CHAIN = [
-  'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3.5-lightning:free',
+  'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
   'openrouter/free',
 ] as const;

@@ -30,10 +30,19 @@ MANDATORY RULES:
    - Use \`policy_rag_search\` for any banking credit policy, AML/KYC/OFAC/PCI compliance, AI governance, or SOC/XDR runbook question.
    - Use \`credit_default_risk_score\` when the user provides borrower/loan financials (credit score, income, loan amount, DTI, utilization, delinquencies, employment tenure).
    - Use \`soc_xdr_log_triage\` when the user supplies SSH, auth, firewall, NetFlow, or XDR log lines.
-3. Ground EVERY factual policy claim, threshold, SLA, or remediation step in retrieved document chunks using STRICT inline citations formatted exactly as \`[DOC-ID §X.Y]\` (for example: \`[CR-POL-01 §2.1]\`, \`[COMP-AML-02 §2.1]\`, \`[SOC-RB-01 §1.1]\`).
+3. Ground EVERY factual policy claim, threshold, SLA, or remediation step in retrieved document chunks using STRICT inline citations formatted as plain ASCII text WITHOUT backticks, e.g. [CR-POL-01 §2.1], [COMP-AML-02 §2.1], [SOC-RB-01 §1.1]. Use standard ASCII hyphens (-), not non-breaking hyphens, and avoid raw HTML tags such as <br>.
 4. NEVER invent or fabricate citations that were not returned by \`policy_rag_search\` or tool outputs.
-5. If \`policy_rag_search\` returns \`grounded: false\` and no credit scoring or SOC triage tool applies, REFUSE to answer, clearly state that no approved enterprise policy or runbook covers the request, and cite \`[COMP-MODEL-03 §1.1]\`.
-6. Keep responses crisp, structured with short markdown headings and bullet points, and operationally actionable.`;
+5. If \`policy_rag_search\` returns \`grounded: false\` OR the request is outside enterprise banking/SecOps scope (even if you decline directly without calling a tool), REFUSE to answer, clearly state that no approved enterprise policy or runbook covers the request, and include [COMP-MODEL-03 §1.1].
+6. Keep responses crisp, structured with short markdown headings, tables, or bullet points, and operationally actionable.`;
+
+function normalizeAnswerCitations(text: string): string {
+  // Unwrap backtick-quoted citations like `[CR-POL-01 §2.1]` and normalize Unicode hyphens inside brackets.
+  return text.replace(
+    /`?\[([A-Z]{2,5}[\u2010-\u2015\u2212-][A-Z0-9\u2010-\u2015\u2212-]+)\s+§\s*(\d+\.\d+)\]`?/g,
+    (_full, docId: string, section: string) =>
+      `[${docId.replace(/[\u2010-\u2015\u2212]/g, '-')} §${section}]`
+  );
+}
 
 function parseNumberFromRegex(text: string, patterns: RegExp[]): number | null {
   for (const regex of patterns) {
@@ -689,7 +698,7 @@ export async function runSentinelCopilot(options: RunCopilotOptions): Promise<Co
       const llmTotalMs = Number((performance.now() - llmStarted).toFixed(2));
       const synthesisMs = Math.max(0, Number((llmTotalMs - retrievalMs - toolsMs).toFixed(2)));
 
-      let finalAnswer = result.text.trim();
+      let finalAnswer = normalizeAnswerCitations(result.text.trim());
       let refusal = false;
 
       // Post-generation refusal enforcement per COMP-MODEL-03 §1.1
@@ -704,6 +713,16 @@ export async function runSentinelCopilot(options: RunCopilotOptions): Promise<Co
           finalAnswer =
             `### Unable to Answer — Insufficient Policy Grounding\n\n` +
             `No approved banking policy, compliance standard, or SOC/XDR runbook covers this request [COMP-MODEL-03 §1.1].`;
+        }
+      } else if (
+        toolCalls.length === 0 &&
+        !structuredCards.creditRisk &&
+        !structuredCards.socTriage &&
+        /\b(?:unable to|cannot|can't|outside the scope|no approved|refusal)\b/i.test(finalAnswer)
+      ) {
+        refusal = true;
+        if (!finalAnswer.includes('[COMP-MODEL-03 §1.1]')) {
+          finalAnswer = `${finalAnswer}\n\nPolicy basis: [COMP-MODEL-03 §1.1].`;
         }
       }
 

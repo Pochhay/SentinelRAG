@@ -53,7 +53,7 @@ describe('Model-Agnostic LLM Provider Layer', () => {
     });
     expect(resolved.info.provider).toBe('openrouter');
     expect(resolved.info.configured).toBe(true);
-    expect(resolved.info.model).toBe('google/gemma-4-31b-it:free');
+    expect(resolved.info.model).toBe('nvidia/nemotron-3.5-lightning:free');
     expect(resolved.candidates.map((c) => c.modelId)).toEqual([...OPENROUTER_FREE_MODEL_CHAIN]);
     expect(resolved.candidates).toHaveLength(4);
     expect(resolved.candidates[3].modelId).toBe('openrouter/free');
@@ -68,8 +68,8 @@ describe('Model-Agnostic LLM Provider Layer', () => {
     expect(resolved.info.model).toBe('openrouter/free');
     expect(resolved.candidates.map((c) => c.modelId)).toEqual([
       'openrouter/free',
-      'google/gemma-4-31b-it:free',
       'nvidia/nemotron-3.5-lightning:free',
+      'google/gemma-4-31b-it:free',
       'google/gemma-4-26b-a4b-it:free',
     ]);
   });
