@@ -73,7 +73,12 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unexpected server error.';
+    const message =
+      error instanceof z.ZodError
+        ? `Invalid input parameters: ${error.issues.map((i) => `${i.path.join('.') || 'field'} (${i.message})`).join('; ')}`
+        : error instanceof Error
+          ? error.message
+          : 'Unexpected server error.';
     metric('sentinel.chat.requests', 1, { outcome: 'error', provider: 'unknown', blocked: 'false' });
     return Response.json({ error: message }, { status: 500 });
   }

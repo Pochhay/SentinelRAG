@@ -92,8 +92,9 @@ export function extractCreditRiskInput(text: string): CreditRiskInput | null {
   ]);
   const delinquencies24m =
     parseNumberFromRegex(text, [
-      /(\d+)\s*(?:x\s*)?(?:60\+?\s*dpd|delinquenc|late\s*payment)/i,
-      /(?:delinquenc(?:y|ies)|60\+?\s*dpd)[^0-9]{0,20}(\d+)/i,
+      /(?:delinquenc(?:y|ies)|60\+?\s*dpd)[^:\n]{0,25}[:=]\s*(\d{1,2})\b/i,
+      /(?:^|[^\d+])(\d{1,2})\s*(?:x\s*)?(?:events?\s+of\s+)?(?:60\+?\s*dpd|delinquenc(?:y|ies)|late\s*payment)/i,
+      /(?:delinquenc(?:y|ies))[^0-9\n]{0,12}(\d{1,2})(?!\s*m\b|\s*months?)/i,
     ]) ?? 0;
   const employmentYears =
     parseNumberFromRegex(text, [
@@ -112,15 +113,18 @@ export function extractCreditRiskInput(text: string): CreditRiskInput | null {
   ).length;
   if (signals < 2) return null;
 
+  const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
+
   return {
-    creditScore: creditScore ?? 680,
-    annualIncomeUsd: annualIncomeUsd ?? 85000,
-    loanAmountUsd: loanAmountUsd ?? 25000,
-    debtToIncomeRatio: debtToIncomeRatio ?? 32,
-    creditUtilizationPct: creditUtilizationPct ?? 35,
-    delinquencies24m: Math.max(0, Math.round(delinquencies24m)),
-    employmentYears: Math.max(0, employmentYears),
-    collateralCoverageRatio,
+    creditScore: clamp(creditScore ?? 680, 300, 850),
+    annualIncomeUsd: Math.max(1000, annualIncomeUsd ?? 85000),
+    loanAmountUsd: Math.max(100, loanAmountUsd ?? 25000),
+    debtToIncomeRatio: clamp(debtToIncomeRatio ?? 32, 0, 200),
+    creditUtilizationPct: clamp(creditUtilizationPct ?? 35, 0, 150),
+    delinquencies24m: clamp(Math.round(delinquencies24m), 0, 20),
+    employmentYears: clamp(employmentYears, 0, 60),
+    collateralCoverageRatio:
+      collateralCoverageRatio !== undefined ? clamp(collateralCoverageRatio, 0, 500) : undefined,
   };
 }
 

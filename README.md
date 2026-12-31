@@ -8,7 +8,7 @@
 ![AI SDK 7](https://img.shields.io/badge/Vercel%20AI%20SDK-7.1-blue.svg)
 
 <!-- LIVE_DEMO_BADGE -->
-**Live Demo:** *Deploying to Vercel…* (Zero login friction)
+**Live Demo:** [https://sentinel-rag-teal.vercel.app](https://sentinel-rag-teal.vercel.app) (Zero login friction)
 
 ---
 

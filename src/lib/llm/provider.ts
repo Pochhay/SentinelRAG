@@ -51,7 +51,7 @@ export function getProviderInfo(env: Record<string, string | undefined> = proces
   let provider: LlmProviderId;
   if (explicit) {
     provider = explicit;
-  } else if (env.VERCEL_OIDC_TOKEN || env.AI_GATEWAY_API_KEY) {
+  } else if (env.VERCEL === '1' || env.VERCEL_OIDC_TOKEN || env.AI_GATEWAY_API_KEY) {
     provider = 'vercel-gateway';
   } else if (env.GROQ_API_KEY) {
     provider = 'groq';
@@ -70,7 +70,9 @@ export function getProviderInfo(env: Record<string, string | undefined> = proces
   switch (provider) {
     case 'vercel-gateway': {
       const model = overrideModel ?? 'google/gemini-2.5-flash';
-      const configured = Boolean(env.VERCEL_OIDC_TOKEN || env.AI_GATEWAY_API_KEY);
+      const configured = Boolean(
+        env.VERCEL === '1' || env.VERCEL_OIDC_TOKEN || env.AI_GATEWAY_API_KEY
+      );
       return {
         provider,
         model,

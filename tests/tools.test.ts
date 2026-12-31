@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { extractCreditRiskInput, runSentinelCopilot } from '@/lib/agent/copilot';
+import { SAMPLE_PROMPTS } from '@/lib/sample-prompts';
 import { scoreCreditDefaultRisk } from '@/lib/tools/credit-risk';
 import { triageSocLogs } from '@/lib/tools/soc-triage';
 
@@ -60,5 +62,28 @@ describe('Domain Tools — Credit Risk Scorer & SOC/XDR Log Triage', () => {
     const out = triageSocLogs({ rawLogs: logs });
     expect(out.severity).toBe('LOW');
     expect(out.compromiseConfirmed).toBe(false);
+  });
+
+  it('extracts and runs SAMPLE_PROMPTS[0] cleanly without Zod bounds error', async () => {
+    const extracted = extractCreditRiskInput(SAMPLE_PROMPTS[0].prompt);
+    expect(extracted).toEqual({
+      creditScore: 615,
+      annualIncomeUsd: 78000,
+      loanAmountUsd: 42000,
+      debtToIncomeRatio: 46,
+      creditUtilizationPct: 82,
+      delinquencies24m: 2,
+      employmentYears: 1.5,
+      collateralCoverageRatio: undefined,
+    });
+
+    const resp = await runSentinelCopilot({
+      messages: [{ role: 'user', content: SAMPLE_PROMPTS[0].prompt }],
+      mode: 'deterministic',
+    });
+    expect(resp.blocked).toBe(false);
+    expect(resp.trace.guardrails.piiRedaction.totalRedacted).toBe(4);
+    expect(resp.structuredCards.creditRisk?.riskTier).toBe('TIER_4_HIGH');
+    expect(resp.trace.citations.citationAccuracy).toBe(1);
   });
 });

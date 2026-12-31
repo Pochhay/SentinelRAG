@@ -34,6 +34,13 @@ describe('Model-Agnostic LLM Provider Layer', () => {
     ).toBe(true);
   });
 
+  it('detects Vercel runtime (VERCEL=1) as vercel-gateway configured', () => {
+    const info = getProviderInfo({ VERCEL: '1' });
+    expect(info.provider).toBe('vercel-gateway');
+    expect(info.configured).toBe(true);
+    expect(info.selfHosted).toBe(false);
+  });
+
   it('falls back safely to deterministic synthesizer when no keys are present', () => {
     const resolved = resolveLanguageModel({});
     expect(resolved.info.provider).toBe('local-fallback');

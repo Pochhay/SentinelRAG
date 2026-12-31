@@ -165,7 +165,7 @@ export function SentinelApp({ initialHealth }: { initialHealth: InitialHealth })
               />
               <span>{health.provider}</span>
               <span className="text-slate-600">/</span>
-              <span className="max-w-[170px] truncate text-slate-400">{health.model}</span>
+              <span className="max-w-[240px] truncate text-slate-400">{health.model}</span>
             </div>
 
             <span className="hidden rounded-lg border border-slate-800 bg-[#0D1526] px-2.5 py-1.5 font-mono text-[11px] text-slate-400 sm:inline-flex">
