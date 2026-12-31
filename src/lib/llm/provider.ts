@@ -4,13 +4,26 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
 import type { LlmProviderId } from '@/lib/types';
 
+export const OPENROUTER_FREE_MODEL_CHAIN = [
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'openrouter/free',
+] as const;
+
 export interface ProviderInfo {
   provider: LlmProviderId;
   model: string;
+  fallbackModels?: string[];
   configured: boolean;
   selfHosted: boolean;
   baseUrlLabel?: string;
   description: string;
+}
+
+export interface LanguageModelCandidate {
+  modelId: string;
+  model: LanguageModel;
 }
 
 const VALID_PROVIDERS = new Set<LlmProviderId>([
@@ -43,26 +56,32 @@ export function getProviderInfo(env: Record<string, string | undefined> = proces
   const explicit = normalizeProvider(env.LLM_PROVIDER);
   const overrideModel = env.LLM_MODEL?.trim() || undefined;
 
-  // Auto-detect when LLM_PROVIDER is unset:
-  // 1) Self-hosted Ollama/vLLM URL explicitly configured
-  // 2) Groq/Gemini/OpenRouter key present
-  // 3) Vercel AI Gateway (OIDC token on Vercel or AI_GATEWAY_API_KEY)
-  // 4) Otherwise deterministic grounded synthesizer (zero-error live demo)
+  // Auto-detect when LLM_PROVIDER is unset.
+  // Explicit user-supplied API keys ALWAYS take priority over the implicit Vercel runtime default:
+  // 1) OPENROUTER_API_KEY
+  // 2) GROQ_API_KEY
+  // 3) GOOGLE_GENERATIVE_AI_API_KEY / GEMINI_API_KEY
+  // 4) AI_GATEWAY_API_KEY
+  // 5) OLLAMA_BASE_URL / VLLM_BASE_URL
+  // 6) Vercel runtime OIDC (VERCEL=1 or VERCEL_OIDC_TOKEN)
+  // 7) Deterministic grounded synthesizer (zero-error live demo)
   let provider: LlmProviderId;
   if (explicit) {
     provider = explicit;
-  } else if (env.VERCEL === '1' || env.VERCEL_OIDC_TOKEN || env.AI_GATEWAY_API_KEY) {
-    provider = 'vercel-gateway';
+  } else if (env.OPENROUTER_API_KEY) {
+    provider = 'openrouter';
   } else if (env.GROQ_API_KEY) {
     provider = 'groq';
   } else if (env.GOOGLE_GENERATIVE_AI_API_KEY || env.GEMINI_API_KEY) {
     provider = 'gemini';
-  } else if (env.OPENROUTER_API_KEY) {
-    provider = 'openrouter';
+  } else if (env.AI_GATEWAY_API_KEY) {
+    provider = 'vercel-gateway';
   } else if (env.OLLAMA_BASE_URL) {
     provider = 'ollama';
   } else if (env.VLLM_BASE_URL) {
     provider = 'vllm';
+  } else if (env.VERCEL === '1' || env.VERCEL_OIDC_TOKEN) {
+    provider = 'vercel-gateway';
   } else {
     provider = 'local-fallback';
   }
@@ -112,15 +131,19 @@ export function getProviderInfo(env: Record<string, string | undefined> = proces
     }
 
     case 'openrouter': {
-      const model = overrideModel ?? 'meta-llama/llama-3.3-70b-instruct:free';
+      const requestedModel = overrideModel ?? env.OPENROUTER_MODEL?.trim() ?? OPENROUTER_FREE_MODEL_CHAIN[0];
+      const fallbackModels = OPENROUTER_FREE_MODEL_CHAIN.filter((m) => m !== requestedModel);
       const configured = Boolean(env.OPENROUTER_API_KEY);
       return {
         provider,
-        model,
+        model: requestedModel,
+        fallbackModels,
         configured,
         selfHosted: false,
         baseUrlLabel: 'https://openrouter.ai/api/v1',
-        description: configured ? 'OpenRouter (Free Tier)' : 'OpenRouter (OPENROUTER_API_KEY missing)',
+        description: configured
+          ? `OpenRouter Free Tier (${fallbackModels.length} failover models)`
+          : 'OpenRouter (OPENROUTER_API_KEY missing)',
       };
     }
 
@@ -164,34 +187,44 @@ export function getProviderInfo(env: Record<string, string | undefined> = proces
 }
 
 /**
- * Instantiates an AI SDK LanguageModel for the resolved provider.
- * Returns `null` for `local-fallback` or when required cloud credentials are absent.
+ * Returns the ordered list of live LanguageModel candidates for the resolved provider.
+ * For OpenRouter, this yields the primary high-uptime free model followed by the
+ * deduplicated failover chain ending with `openrouter/free`.
  */
-export function resolveLanguageModel(
+export function resolveLanguageModelCandidates(
   env: Record<string, string | undefined> = process.env
-): { info: ProviderInfo; model: LanguageModel | null } {
+): { info: ProviderInfo; candidates: LanguageModelCandidate[] } {
   const info = getProviderInfo(env);
 
   if (!info.configured || info.provider === 'local-fallback') {
-    return { info, model: null };
+    return { info, candidates: [] };
   }
 
   switch (info.provider) {
     case 'vercel-gateway': {
       // Plain "provider/model" strings route automatically through Vercel AI Gateway
       // with OIDC auth (on Vercel) or AI_GATEWAY_API_KEY (locally/CI).
-      return { info, model: info.model as unknown as LanguageModel };
+      return {
+        info,
+        candidates: [{ modelId: info.model, model: info.model as unknown as LanguageModel }],
+      };
     }
 
     case 'groq': {
       const groq = createGroq({ apiKey: env.GROQ_API_KEY });
-      return { info, model: groq(info.model) };
+      return {
+        info,
+        candidates: [{ modelId: info.model, model: groq(info.model) }],
+      };
     }
 
     case 'gemini': {
       const apiKey = env.GOOGLE_GENERATIVE_AI_API_KEY || env.GEMINI_API_KEY;
       const google = createGoogleGenerativeAI({ apiKey });
-      return { info, model: google(info.model) };
+      return {
+        info,
+        candidates: [{ modelId: info.model, model: google(info.model) }],
+      };
     }
 
     case 'openrouter': {
@@ -200,11 +233,18 @@ export function resolveLanguageModel(
         baseURL: 'https://openrouter.ai/api/v1',
         apiKey: env.OPENROUTER_API_KEY,
         headers: {
-          'HTTP-Referer': 'https://github.com/Pochhay/SentinelRAG',
+          'HTTP-Referer': 'https://sentinel-rag-teal.vercel.app',
           'X-Title': 'SentinelRAG',
         },
       });
-      return { info, model: openrouter.chatModel(info.model) };
+      const chain = [info.model, ...(info.fallbackModels ?? [])];
+      return {
+        info,
+        candidates: chain.map((modelId) => ({
+          modelId,
+          model: openrouter.chatModel(modelId),
+        })),
+      };
     }
 
     case 'ollama': {
@@ -214,7 +254,10 @@ export function resolveLanguageModel(
         baseURL,
         apiKey: env.OLLAMA_API_KEY || 'ollama',
       });
-      return { info, model: ollama.chatModel(info.model) };
+      return {
+        info,
+        candidates: [{ modelId: info.model, model: ollama.chatModel(info.model) }],
+      };
     }
 
     case 'vllm': {
@@ -224,7 +267,21 @@ export function resolveLanguageModel(
         baseURL,
         apiKey: env.VLLM_API_KEY || 'EMPTY',
       });
-      return { info, model: vllm.chatModel(info.model) };
+      return {
+        info,
+        candidates: [{ modelId: info.model, model: vllm.chatModel(info.model) }],
+      };
     }
   }
+}
+
+/**
+ * Instantiates the primary AI SDK LanguageModel for the resolved provider.
+ * Returns `null` for `local-fallback` or when required cloud credentials are absent.
+ */
+export function resolveLanguageModel(
+  env: Record<string, string | undefined> = process.env
+): { info: ProviderInfo; model: LanguageModel | null } {
+  const { info, candidates } = resolveLanguageModelCandidates(env);
+  return { info, model: candidates[0]?.model ?? null };
 }

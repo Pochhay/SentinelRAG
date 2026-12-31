@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getProviderInfo, resolveLanguageModel } from '@/lib/llm/provider';
+import {
+  getProviderInfo,
+  OPENROUTER_FREE_MODEL_CHAIN,
+  resolveLanguageModel,
+  resolveLanguageModelCandidates,
+} from '@/lib/llm/provider';
 
 describe('Model-Agnostic LLM Provider Layer', () => {
   it('switches to self-hosted Ollama with a single env var', () => {
@@ -39,6 +44,34 @@ describe('Model-Agnostic LLM Provider Layer', () => {
     expect(info.provider).toBe('vercel-gateway');
     expect(info.configured).toBe(true);
     expect(info.selfHosted).toBe(false);
+  });
+
+  it('prioritizes OPENROUTER_API_KEY over Vercel runtime default with full failover chain', () => {
+    const resolved = resolveLanguageModelCandidates({
+      VERCEL: '1',
+      OPENROUTER_API_KEY: 'sk-or-test',
+    });
+    expect(resolved.info.provider).toBe('openrouter');
+    expect(resolved.info.configured).toBe(true);
+    expect(resolved.info.model).toBe('google/gemma-4-31b-it:free');
+    expect(resolved.candidates.map((c) => c.modelId)).toEqual([...OPENROUTER_FREE_MODEL_CHAIN]);
+    expect(resolved.candidates).toHaveLength(4);
+    expect(resolved.candidates[3].modelId).toBe('openrouter/free');
+  });
+
+  it('respects explicit LLM_MODEL override on OpenRouter and keeps remaining failover models', () => {
+    const resolved = resolveLanguageModelCandidates({
+      OPENROUTER_API_KEY: 'sk-or-test',
+      LLM_MODEL: 'openrouter/free',
+    });
+    expect(resolved.info.provider).toBe('openrouter');
+    expect(resolved.info.model).toBe('openrouter/free');
+    expect(resolved.candidates.map((c) => c.modelId)).toEqual([
+      'openrouter/free',
+      'google/gemma-4-31b-it:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'google/gemma-4-26b-a4b-it:free',
+    ]);
   });
 
   it('falls back safely to deterministic synthesizer when no keys are present', () => {

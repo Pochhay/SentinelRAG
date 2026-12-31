@@ -93,14 +93,14 @@ Measured across **26 automated test cases** (12 golden policy RAG, 2 multi-tool 
 
 ## Model-Agnostic Provider Matrix (1-Env-Var Switch)
 
-Set `LLM_PROVIDER` in your `.env.local` or Vercel Environment Variables — zero code changes required:
+Set `LLM_PROVIDER` in your `.env.local` or Vercel Environment Variables — zero code changes required. Setting `OPENROUTER_API_KEY` alone automatically activates OpenRouter (ahead of the default Vercel runtime gateway) with automatic multi-model failover across high-uptime free tool-calling models:
 
 | `LLM_PROVIDER` | Default Model | Required Credentials | Data Egress |
 | :--- | :--- | :--- | :--- |
 | `vercel-gateway` *(default)* | `google/gemini-2.5-flash` | Auto `VERCEL_OIDC_TOKEN` or `AI_GATEWAY_API_KEY` | Cloud (Vercel Gateway) |
 | `groq` | `llama-3.3-70b-versatile` | `GROQ_API_KEY` | Cloud (Free Tier) |
 | `gemini` | `gemini-2.5-flash` | `GOOGLE_GENERATIVE_AI_API_KEY` | Cloud (Free Tier) |
-| `openrouter` | `meta-llama/llama-3.3-70b-instruct:free` | `OPENROUTER_API_KEY` | Cloud (Free Tier) |
+| `openrouter` *(auto if key set)* | `google/gemma-4-31b-it:free` → failover: `nvidia/nemotron-3.5-lightning:free` → `google/gemma-4-26b-a4b-it:free` → `openrouter/free` | `OPENROUTER_API_KEY` | Cloud (Free Tier) |
 | **`ollama`** | `qwen2.5:7b` | None (`OLLAMA_BASE_URL` defaults to `http://localhost:11434/v1`) | **Zero-Egress Self-Hosted** |
 | **`vllm`** | `Qwen/Qwen2.5-7B-Instruct` | None (`VLLM_BASE_URL` defaults to `http://localhost:8000/v1`) | **Zero-Egress Self-Hosted** |
 | `local-fallback` | `sentinel-grounded-synthesizer-v1` | None | **Zero-Egress Deterministic** |

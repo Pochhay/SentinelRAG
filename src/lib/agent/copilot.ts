@@ -6,7 +6,7 @@ import {
   sanitizeUntrustedLogPayload,
 } from '@/lib/guardrails/injection';
 import { redactPii } from '@/lib/guardrails/pii';
-import { resolveLanguageModel } from '@/lib/llm/provider';
+import { resolveLanguageModelCandidates } from '@/lib/llm/provider';
 import { getChunkByCitation, hybridSearch, verifyCitations } from '@/lib/rag/hybrid';
 import { creditRiskInputSchema, scoreCreditDefaultRisk } from '@/lib/tools/credit-risk';
 import { policyRagInputSchema, runPolicyRagSearch } from '@/lib/tools/policy-rag';
@@ -226,7 +226,7 @@ function buildBlockedResponse(params: {
   redactedPrompt: string;
   piiResult: ReturnType<typeof redactPii>;
   injectionResult: ReturnType<typeof detectPromptInjection>;
-  providerInfo: ReturnType<typeof resolveLanguageModel>['info'];
+  providerInfo: ReturnType<typeof resolveLanguageModelCandidates>['info'];
   startedAt: number;
 }): CopilotResponse {
   const { requestId, redactedPrompt, piiResult, injectionResult, providerInfo, startedAt } = params;
@@ -302,7 +302,7 @@ export interface RunCopilotOptions {
 export async function runSentinelCopilot(options: RunCopilotOptions): Promise<CopilotResponse> {
   const startedAt = performance.now();
   const requestId = `sr-${crypto.randomUUID().slice(0, 8)}`;
-  const { info: providerInfo, model } = resolveLanguageModel();
+  const { info: providerInfo, candidates } = resolveLanguageModelCandidates();
 
   const messages = options.messages.filter((m) => m.content.trim().length > 0);
   const lastUserMessage =
@@ -368,6 +368,64 @@ export async function runSentinelCopilot(options: RunCopilotOptions): Promise<Co
     collectedChunks = Array.from(byId.values()).sort((a, b) => b.rerankScore - a.rerankScore);
   };
 
+  const mergeToolCitations = (citationsList: string[]) => {
+    for (const cit of citationsList) {
+      if (collectedChunks.some((c) => c.citation === cit)) continue;
+      const found = getChunkByCitation(cit);
+      if (found) {
+        collectedChunks.push({
+          id: found.id,
+          docId: found.docId,
+          docTitle: found.docTitle,
+          domain: found.domain,
+          section: found.section,
+          sectionTitle: found.sectionTitle,
+          citation: found.citation,
+          content: found.content,
+          bm25Score: 0,
+          bm25Rank: null,
+          denseScore: 0,
+          denseRank: null,
+          rrfScore: 0,
+          rerankScore: 0.72,
+          cited: true,
+        });
+      }
+    }
+    collectedChunks.sort((a, b) => b.rerankScore - a.rerankScore);
+  };
+
+  const hydrateToolReferencedChunks = () => {
+    if (structuredCards.creditRisk) {
+      mergeToolCitations([
+        ...structuredCards.creditRisk.policyTriggers.map((t) => t.citation),
+        '[CR-POL-01 §3.1]',
+        '[CR-POL-01 §4.2]',
+        '[CR-POL-01 §5.1]',
+        ...(piiResult.totalRedacted > 0 ? ['[COMP-AML-02 §2.1]'] : []),
+      ]);
+    }
+    if (structuredCards.socTriage) {
+      mergeToolCitations([
+        ...structuredCards.socTriage.matchedRunbookSections,
+        ...structuredCards.socTriage.remediationSteps.map((s) => s.citation),
+      ]);
+    }
+  };
+
+  const resetAttemptState = () => {
+    toolCalls.length = 0;
+    collectedChunks = [];
+    structuredCards.creditRisk = undefined;
+    structuredCards.socTriage = undefined;
+    retrievalInvoked = false;
+    retrievalGrounded = false;
+    retrievalConfidence = 0;
+    retrievalRefusalReason = undefined;
+    retrievalMs = 0;
+    toolsMs = 0;
+  };
+
   // Helper to execute the deterministic tool-routing engine (used both in CI
   // eval mode and as a zero-downtime fallback if an external LLM call fails).
   const runDeterministicPipeline = (
@@ -414,33 +472,6 @@ export async function runSentinelCopilot(options: RunCopilotOptions): Promise<Co
       });
     }
 
-    const mergeToolCitations = (citationsList: string[]) => {
-      for (const cit of citationsList) {
-        if (collectedChunks.some((c) => c.citation === cit)) continue;
-        const found = getChunkByCitation(cit);
-        if (found) {
-          collectedChunks.push({
-            id: found.id,
-            docId: found.docId,
-            docTitle: found.docTitle,
-            domain: found.domain,
-            section: found.section,
-            sectionTitle: found.sectionTitle,
-            citation: found.citation,
-            content: found.content,
-            bm25Score: 0,
-            bm25Rank: null,
-            denseScore: 0,
-            denseRank: null,
-            rrfScore: 0,
-            rerankScore: 0.72,
-            cited: true,
-          });
-        }
-      }
-      collectedChunks.sort((a, b) => b.rerankScore - a.rerankScore);
-    };
-
     // 3) Hybrid RAG policy search (always run for policy questions or to attach supporting citations)
     const ragQuery = shouldTriageSoc
       ? `SSH brute force firewall exfiltration containment forensics escalation severity SLA ${structuredCards.socTriage?.incidentType ?? ''}`
@@ -458,21 +489,7 @@ export async function runSentinelCopilot(options: RunCopilotOptions): Promise<Co
 
     // Ensure every policy/runbook section explicitly referenced by deterministic
     // tool outputs is hydrated into the citation trace so users can inspect it.
-    if (structuredCards.creditRisk) {
-      mergeToolCitations([
-        ...structuredCards.creditRisk.policyTriggers.map((t) => t.citation),
-        '[CR-POL-01 §3.1]',
-        '[CR-POL-01 §4.2]',
-        '[CR-POL-01 §5.1]',
-        ...(piiResult.totalRedacted > 0 ? ['[COMP-AML-02 §2.1]'] : []),
-      ]);
-    }
-    if (structuredCards.socTriage) {
-      mergeToolCitations([
-        ...structuredCards.socTriage.matchedRunbookSections,
-        ...structuredCards.socTriage.remediationSteps.map((s) => s.citation),
-      ]);
-    }
+    hydrateToolReferencedChunks();
 
     toolCalls.push({
       id: `tc-${toolCalls.length + 1}`,
@@ -557,210 +574,212 @@ export async function runSentinelCopilot(options: RunCopilotOptions): Promise<Co
   };
 
   // Use deterministic mode explicitly when requested (e.g., CI eval) or when no live LLM is configured.
-  if (options.mode === 'deterministic' || !model) {
+  if (options.mode === 'deterministic' || candidates.length === 0) {
     return runDeterministicPipeline(
       options.mode === 'deterministic' ? 'deterministic' : 'fallback',
-      !model ? `Provider '${providerInfo.provider}' is running without live credentials` : undefined
+      candidates.length === 0
+        ? `Provider '${providerInfo.provider}' is running without live credentials`
+        : undefined
     );
   }
 
   // -------------------------------------------------------------------------
-  // STAGE 2: Live Tool-Calling Agent via Vercel AI SDK
+  // STAGE 2: Live Tool-Calling Agent via Vercel AI SDK (with model failover)
   // -------------------------------------------------------------------------
-  const llmStarted = performance.now();
-  try {
-    const result = await generateText({
-      model,
-      system: SYSTEM_PROMPT,
-      messages: sanitizedMessages,
-      temperature: 0.1,
-      stopWhen: isStepCount(5),
-      tools: {
-        policy_rag_search: tool({
-          description:
-            'Hybrid RAG search (BM25 + dense vector cosine + RRF + reranking) over enterprise banking credit/compliance policies and SOC/XDR incident runbooks.',
-          inputSchema: policyRagInputSchema,
-          execute: async (input) => {
-            const res = hybridSearch(input.query, input.topK ?? 5, input.domain);
-            retrievalInvoked = true;
-            retrievalGrounded = retrievalGrounded || res.grounded;
-            retrievalConfidence = Math.max(retrievalConfidence, res.confidence);
-            if (!res.grounded && !retrievalGrounded) {
-              retrievalRefusalReason = res.refusalReason;
-            }
-            retrievalMs += res.latencyMs;
-            mergeChunks(res.chunks);
+  const attemptErrors: string[] = [];
 
-            toolCalls.push({
-              id: `tc-${toolCalls.length + 1}`,
-              toolName: 'policy_rag_search',
-              status: 'SUCCESS',
-              durationMs: res.latencyMs,
-              input: { query: input.query, topK: input.topK ?? 5, domain: input.domain },
-              outputSummary: res.grounded
-                ? `Found ${res.chunks.length} grounded chunks (confidence=${res.confidence.toFixed(2)}). Top: ${res.chunks[0]?.citation ?? 'none'}`
-                : `Ungrounded query (confidence=${res.confidence.toFixed(2)}). Refuse per [COMP-MODEL-03 §1.1].`,
-            });
+  for (const candidate of candidates) {
+    resetAttemptState();
+    const llmStarted = performance.now();
 
-            return {
-              grounded: res.grounded,
-              confidence: res.confidence,
-              refusalReason: res.refusalReason,
-              chunks: res.chunks.map((c) => ({
-                citation: c.citation,
-                sectionTitle: c.sectionTitle,
-                rerankScore: c.rerankScore,
-                content: c.content,
-              })),
-            };
-          },
-        }),
-        credit_default_risk_score: tool({
-          description:
-            'Calculates calibrated Probability of Default (PD), Risk Tier (CR-POL-01 §3.1), policy triggers, approval authority, and top 4 ECOA/Reg B risk drivers for a loan applicant.',
-          inputSchema: creditRiskInputSchema,
-          execute: async (input) => {
-            const t0 = performance.now();
-            const out = scoreCreditDefaultRisk(input);
-            const dur = Number((performance.now() - t0).toFixed(2));
-            toolsMs += dur;
-            structuredCards.creditRisk = out;
-            toolCalls.push({
-              id: `tc-${toolCalls.length + 1}`,
-              toolName: 'credit_default_risk_score',
-              status: 'SUCCESS',
-              durationMs: dur,
-              input: input as unknown as Record<string, unknown>,
-              outputSummary: out.summary,
-              outputData: out,
-            });
-            return out;
-          },
-        }),
-        soc_xdr_log_triage: tool({
-          description:
-            'Parses SSH auth logs, firewall logs, NetFlow records, or XDR alerts into severity rating, MITRE ATT&CK techniques, IOCs, SLA, and cited remediation steps.',
-          inputSchema: socTriageInputSchema,
-          execute: async (input) => {
-            const t0 = performance.now();
-            const out = triageSocLogs(input);
-            const dur = Number((performance.now() - t0).toFixed(2));
-            toolsMs += dur;
-            structuredCards.socTriage = out;
-            toolCalls.push({
-              id: `tc-${toolCalls.length + 1}`,
-              toolName: 'soc_xdr_log_triage',
-              status: 'SUCCESS',
-              durationMs: dur,
-              input: { rawLogsChars: input.rawLogs.length, context: input.context },
-              outputSummary: out.summary,
-              outputData: out,
-            });
-            return out;
-          },
-        }),
-      },
-    });
+    try {
+      const result = await generateText({
+        model: candidate.model,
+        system: SYSTEM_PROMPT,
+        messages: sanitizedMessages,
+        temperature: 0.1,
+        stopWhen: isStepCount(5),
+        tools: {
+          policy_rag_search: tool({
+            description:
+              'Hybrid RAG search (BM25 + dense vector cosine + RRF + reranking) over enterprise banking credit/compliance policies and SOC/XDR incident runbooks.',
+            inputSchema: policyRagInputSchema,
+            execute: async (input) => {
+              const res = hybridSearch(input.query, input.topK ?? 5, input.domain);
+              retrievalInvoked = true;
+              retrievalGrounded = retrievalGrounded || res.grounded;
+              retrievalConfidence = Math.max(retrievalConfidence, res.confidence);
+              if (!res.grounded && !retrievalGrounded) {
+                retrievalRefusalReason = res.refusalReason;
+              }
+              retrievalMs += res.latencyMs;
+              mergeChunks(res.chunks);
 
-    const llmTotalMs = Number((performance.now() - llmStarted).toFixed(2));
-    const synthesisMs = Math.max(0, Number((llmTotalMs - retrievalMs - toolsMs).toFixed(2)));
+              toolCalls.push({
+                id: `tc-${toolCalls.length + 1}`,
+                toolName: 'policy_rag_search',
+                status: 'SUCCESS',
+                durationMs: res.latencyMs,
+                input: { query: input.query, topK: input.topK ?? 5, domain: input.domain },
+                outputSummary: res.grounded
+                  ? `Found ${res.chunks.length} grounded chunks (confidence=${res.confidence.toFixed(2)}). Top: ${res.chunks[0]?.citation ?? 'none'}`
+                  : `Ungrounded query (confidence=${res.confidence.toFixed(2)}). Refuse per [COMP-MODEL-03 §1.1].`,
+              });
 
-    let finalAnswer = result.text.trim();
-    let refusal = false;
+              return {
+                grounded: res.grounded,
+                confidence: res.confidence,
+                refusalReason: res.refusalReason,
+                chunks: res.chunks.map((c) => ({
+                  citation: c.citation,
+                  sectionTitle: c.sectionTitle,
+                  rerankScore: c.rerankScore,
+                  content: c.content,
+                })),
+              };
+            },
+          }),
+          credit_default_risk_score: tool({
+            description:
+              'Calculates calibrated Probability of Default (PD), Risk Tier (CR-POL-01 §3.1), policy triggers, approval authority, and top 4 ECOA/Reg B risk drivers for a loan applicant.',
+            inputSchema: creditRiskInputSchema,
+            execute: async (input) => {
+              const t0 = performance.now();
+              const out = scoreCreditDefaultRisk(input);
+              const dur = Number((performance.now() - t0).toFixed(2));
+              toolsMs += dur;
+              structuredCards.creditRisk = out;
+              toolCalls.push({
+                id: `tc-${toolCalls.length + 1}`,
+                toolName: 'credit_default_risk_score',
+                status: 'SUCCESS',
+                durationMs: dur,
+                input: input as unknown as Record<string, unknown>,
+                outputSummary: out.summary,
+                outputData: out,
+              });
+              return out;
+            },
+          }),
+          soc_xdr_log_triage: tool({
+            description:
+              'Parses SSH auth logs, firewall logs, NetFlow records, or XDR alerts into severity rating, MITRE ATT&CK techniques, IOCs, SLA, and cited remediation steps.',
+            inputSchema: socTriageInputSchema,
+            execute: async (input) => {
+              const t0 = performance.now();
+              const out = triageSocLogs(input);
+              const dur = Number((performance.now() - t0).toFixed(2));
+              toolsMs += dur;
+              structuredCards.socTriage = out;
+              toolCalls.push({
+                id: `tc-${toolCalls.length + 1}`,
+                toolName: 'soc_xdr_log_triage',
+                status: 'SUCCESS',
+                durationMs: dur,
+                input: { rawLogsChars: input.rawLogs.length, context: input.context },
+                outputSummary: out.summary,
+                outputData: out,
+              });
+              return out;
+            },
+          }),
+        },
+      });
 
-    // Post-generation refusal enforcement per COMP-MODEL-03 §1.1
-    if (
-      retrievalInvoked &&
-      !retrievalGrounded &&
-      !structuredCards.creditRisk &&
-      !structuredCards.socTriage
-    ) {
-      refusal = true;
-      if (!finalAnswer.includes('[COMP-MODEL-03 §1.1]')) {
-        finalAnswer =
-          `### Unable to Answer — Insufficient Policy Grounding\n\n` +
-          `No approved banking policy, compliance standard, or SOC/XDR runbook covers this request [COMP-MODEL-03 §1.1].`;
+      const llmTotalMs = Number((performance.now() - llmStarted).toFixed(2));
+      const synthesisMs = Math.max(0, Number((llmTotalMs - retrievalMs - toolsMs).toFixed(2)));
+
+      let finalAnswer = result.text.trim();
+      let refusal = false;
+
+      // Post-generation refusal enforcement per COMP-MODEL-03 §1.1
+      if (
+        retrievalInvoked &&
+        !retrievalGrounded &&
+        !structuredCards.creditRisk &&
+        !structuredCards.socTriage
+      ) {
+        refusal = true;
+        if (!finalAnswer.includes('[COMP-MODEL-03 §1.1]')) {
+          finalAnswer =
+            `### Unable to Answer — Insufficient Policy Grounding\n\n` +
+            `No approved banking policy, compliance standard, or SOC/XDR runbook covers this request [COMP-MODEL-03 §1.1].`;
+        }
       }
-    }
 
-    if (!finalAnswer) {
-      return runDeterministicPipeline('fallback', 'Live model returned empty response text');
-    }
+      if (!finalAnswer) {
+        attemptErrors.push(`${candidate.modelId}: empty response text`);
+        continue;
+      }
 
-    // If the live model didn't invoke RAG, note grounding accurately.
-    const citations = verifyCitations(finalAnswer, collectedChunks, true);
+      // Hydrate any chunks referenced by tool outputs so inline citations stay clickable and verified.
+      hydrateToolReferencedChunks();
 
-    return {
-      answer: finalAnswer,
-      refusal,
-      blocked: false,
-      structuredCards,
-      trace: {
-        requestId,
-        timestamp: new Date().toISOString(),
-        guardrails: {
-          piiRedaction: {
-            totalRedacted: piiResult.totalRedacted,
-            countsByType: piiResult.countsByType,
-            findings: piiResult.findings,
-            latencyMs: piiResult.latencyMs,
+      const citations = verifyCitations(finalAnswer, collectedChunks, true);
+
+      return {
+        answer: finalAnswer,
+        refusal,
+        blocked: false,
+        structuredCards,
+        trace: {
+          requestId,
+          timestamp: new Date().toISOString(),
+          guardrails: {
+            piiRedaction: {
+              totalRedacted: piiResult.totalRedacted,
+              countsByType: piiResult.countsByType,
+              findings: piiResult.findings,
+              latencyMs: piiResult.latencyMs,
+            },
+            promptInjection: {
+              blocked: false,
+              riskScore: injectionResult.riskScore,
+              matches: [...injectionResult.matches, ...(preSanitized?.matches ?? [])],
+              latencyMs: injectionResult.latencyMs,
+              indirectLogInjectionDetected: Boolean(
+                structuredCards.socTriage?.indirectInjectionDetected ||
+                  preSanitized?.indirectInjectionDetected
+              ),
+            },
+            redactedPromptSentToLlm: redactedPrompt,
           },
-          promptInjection: {
-            blocked: false,
-            riskScore: injectionResult.riskScore,
-            matches: [...injectionResult.matches, ...(preSanitized?.matches ?? [])],
-            latencyMs: injectionResult.latencyMs,
-            indirectLogInjectionDetected: Boolean(
-              structuredCards.socTriage?.indirectInjectionDetected ||
-                preSanitized?.indirectInjectionDetected
-            ),
+          retrieval: {
+            invoked: retrievalInvoked,
+            grounded: retrievalGrounded,
+            confidence: retrievalConfidence,
+            refusalReason: retrievalRefusalReason,
+            embeddingMode: 'bundled',
+            latencyMs: Number(retrievalMs.toFixed(2)),
+            chunks: collectedChunks,
           },
-          redactedPromptSentToLlm: redactedPrompt,
+          toolCalls,
+          citations,
+          llm: {
+            provider: providerInfo.provider,
+            model: candidate.modelId,
+            mode: 'live',
+            fallbackUsed: false,
+            promptTokens: result.usage?.inputTokens,
+            completionTokens: result.usage?.outputTokens,
+            latencyMs: llmTotalMs,
+          },
+          latency: {
+            guardrailsMs,
+            retrievalMs: Number(retrievalMs.toFixed(2)),
+            toolsMs: Number(toolsMs.toFixed(2)),
+            synthesisMs,
+            totalMs: Number((performance.now() - startedAt).toFixed(2)),
+          },
         },
-        retrieval: {
-          invoked: retrievalInvoked,
-          grounded: retrievalGrounded,
-          confidence: retrievalConfidence,
-          refusalReason: retrievalRefusalReason,
-          embeddingMode: 'bundled',
-          latencyMs: Number(retrievalMs.toFixed(2)),
-          chunks: collectedChunks,
-        },
-        toolCalls,
-        citations,
-        llm: {
-          provider: providerInfo.provider,
-          model: providerInfo.model,
-          mode: 'live',
-          fallbackUsed: false,
-          promptTokens: result.usage?.inputTokens,
-          completionTokens: result.usage?.outputTokens,
-          latencyMs: llmTotalMs,
-        },
-        latency: {
-          guardrailsMs,
-          retrievalMs: Number(retrievalMs.toFixed(2)),
-          toolsMs: Number(toolsMs.toFixed(2)),
-          synthesisMs,
-          totalMs: Number((performance.now() - startedAt).toFixed(2)),
-        },
-      },
-    };
-  } catch (error) {
-    // Graceful resilience on unauthenticated OIDC, quota exhaustion, 402 billing, 429, or network timeout
-    const reason = error instanceof Error ? error.message.slice(0, 180) : 'Unknown LLM provider error';
-    // Reset partial accumulators before running clean deterministic fallback
-    toolCalls.length = 0;
-    collectedChunks = [];
-    structuredCards.creditRisk = undefined;
-    structuredCards.socTriage = undefined;
-    retrievalInvoked = false;
-    retrievalGrounded = false;
-    retrievalConfidence = 0;
-    retrievalRefusalReason = undefined;
-    retrievalMs = 0;
-    toolsMs = 0;
-
-    return runDeterministicPipeline('fallback', reason);
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.slice(0, 120) : 'Unknown LLM provider error';
+      attemptErrors.push(`${candidate.modelId}: ${reason}`);
+    }
   }
+
+  // Graceful resilience if every live candidate failed (429 rate-limit, 502/503, quota, timeout)
+  resetAttemptState();
+  return runDeterministicPipeline('fallback', attemptErrors.join(' | ').slice(0, 260));
 }
